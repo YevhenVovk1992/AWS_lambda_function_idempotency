@@ -1,0 +1,69 @@
+import json
+import boto3
+import logging
+
+
+lambda_client = boto3.client('lambda')
+ALLOWED_LAMBDAS = ["lambda_function_1", "lambda_function_2", ]
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s/%(levelname)s/%(message)s")
+logger.setLevel("INFO")
+
+
+def lambda_handler(event, context):       
+    try:        
+        if event.get("httpMethod") != "POST":
+            logger.error(f'Method Not Allowed. Use POST')
+            return {
+                "statusCode": 405,
+                "body": json.dumps({"error": "Method Not Allowed. Use POST."})
+            }        
+        try:
+            body = json.loads(event.get("body") or "{}")
+        except json.JSONDecodeError:
+            logger.error(f'Invalid JSON in request body')
+            return {
+                "statusCode": 400,
+                "body": json.dumps({"error": "Invalid JSON in request body"})
+            }        
+        lambda_names = body.get("lambda_names")     
+        if not isinstance(lambda_names, list) or not all(isinstance(name, str) for name in lambda_names):
+            logger.error(f'lambda_names must be a list of strings! {lambda_names}')
+            return {
+                "statusCode": 400,
+                "body": json.dumps({"error": "'lambda_names' must be a list of strings"})
+            }
+
+        valid_lambdas = [name for name in lambda_names if name in ALLOWED_LAMBDAS]
+        if not valid_lambdas:
+            logger.error(f'No valid lambda names provided! {lambda_names}')
+            return {
+                "statusCode": 400,
+                "body": json.dumps({"error": "No valid lambda names provided"})
+            }
+        payload = {k: v for k, v in body.items() if k != "lambda_names"}
+        logger.info(f'Payload: {payload}')
+
+        for lambda_name in valid_lambdas:            
+            lambda_client.invoke(
+                FunctionName=lambda_name,
+                InvocationType='Event',  
+                Payload=json.dumps(payload).encode()
+            )
+            logger.info(f'Run lambda {lambda_name}')
+
+        return {
+            "statusCode": 200,
+            "body": json.dumps({
+                "message": f"Successfully invoked {len(valid_lambdas)} lambda(s).",
+                "invoked": valid_lambdas,
+                "forwarded_payload": payload
+            })
+        }
+
+    except Exception as e:
+        return {
+            "statusCode": 500,
+            "body": json.dumps({"error": str(e)})
+        }
