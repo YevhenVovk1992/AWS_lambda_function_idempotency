@@ -1,0 +1,98 @@
+import logging
+import os
+
+from email.mime.text import MIMEText
+from email.mime.application import MIMEApplication
+from email.mime.multipart import MIMEMultipart
+
+
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s/%(levelname)s/%(message)s")
+logger.setLevel("INFO")
+
+
+class Emailer(object):
+    """ send email with attachments AWS"""
+
+    def __init__(self, ses):
+        self.ses = ses
+
+    def send(self, to, subject, fromx, body=None, content=None, attachments=None):
+        """ sends email with attachments
+
+        Parameters:
+            * to (list or comma separated string of addresses - "mail@tt.com, mail2@tt.com"): recipient(s) address
+            * fromx (string): from address of email
+            * body (string, optional): Body of email. HTML body
+            * content (string, optional): Body of email specified as filename
+            * attachments (list, optional): list of paths of files to attach
+        """
+
+        if attachments is None:
+            attachments = []
+
+        self.to = to
+        self.subject = subject
+        self.fromx = fromx
+        self.attachment = None
+        self.body = body
+        self.content = content
+        self.attachments = attachments
+
+        if type(self.to) is list:
+            self.to = ",".join(self.to)
+
+        message = MIMEMultipart()
+
+        message['Subject'] = self.subject
+        message['From'] = self.fromx
+        message['To'] = self.to
+        if self.content and os.path.isfile(self.content):
+            part = MIMEText(open(str(self.content)).read(), "html")
+            message.attach(part)
+        elif self.body:
+            part = MIMEText(self.body, "html")
+            message.attach(part)
+
+        for attachment in self.attachments:
+            att = MIMEApplication(open(attachment, 'rb').read())
+            att.add_header('Content-Disposition', 'attachment', filename=attachment.split("/")[-1])
+            message.attach(att)
+       
+        try:
+            response = self.ses.send_raw_email(
+                Source=message['From'],
+                Destinations=message['To'].split(","),
+                RawMessage={
+                    'Data': message.as_string()
+                }
+            )
+        except Exception as e:
+            logger.exception(f"Cannot send email report to {self.to}: {e}")
+        else:
+            logger.info("Email sent! Message ID:")
+            logger.info(response['MessageId'])
+
+if __name__ == "__main__":
+    payload = {
+      'recipients': [],
+      'intro': []
+    }
+    content = """<html>
+<head>
+   
+</head>
+<body> 
+    <p>Hi Pre-Sale Team!</p>
+    <p>Attached are your respective CSV files containing phone numbers for uploading to Drop Cowboy.<br>
+    Kindly refer to <a href="https://www.notion.so/Drop-Cowboy-Ringless-Voicemail-Drop-9589e79cdfea453f870f00b70ca9b6f5">this page</a> for the necessary steps on sending voicemails.</p>
+</body>
+</html>"""
+    emailer = Emailer(ses)
+    emailer.send(
+        to=payload["recipients"],
+        subject=payload["intro"],
+        fromx=SENDER,
+        body=content,
+        attachments=files
+    )
