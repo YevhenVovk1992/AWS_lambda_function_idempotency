@@ -1,0 +1,65 @@
+import json
+import boto3
+import time
+
+
+eventbridge = boto3.client('events')
+dynamodb = boto3.resource('dynamodb')
+lock_table = dynamodb.Table('lambda_lock')
+
+LOCK_KEY = 'event_toggle'
+LOCK_TTL = 60 
+
+RULE_NAMES = [
+    'listener-PipedriveExportMorningSchedule-7Z43WX8TMZS2',
+    'listener-PipedriveExportMiddaySchedule-a66b8Wlsl8JD'
+]
+
+
+def acquire_lock():
+    try:
+        lock_table.put_item(
+            Item={'id': LOCK_KEY, 'expires': int(time.time()) + LOCK_TTL},
+            ConditionExpression='attribute_not_exists(id) OR expires < :now',
+            ExpressionAttributeValues={':now': int(time.time())}
+        )
+        return True
+    except:
+        return False
+
+
+def lambda_handler(event, context):
+    if not acquire_lock():
+        return {
+            'statusCode': 409,
+            'body': json.dumps({'message': 'Another execution is in progress. Lambda function launch schedule is enabled/disable.'})
+        }     
+    results = []      
+    try: 
+        for rule_name in RULE_NAMES:        
+            response = eventbridge.describe_rule(Name=rule_name)
+            state = response.get('State')
+            if state == 'ENABLED':           
+                eventbridge.disable_rule(Name=rule_name)
+                results.append(f"Rule {rule_name} was ENABLED, now DISABLED")
+            elif state == 'DISABLED':            
+                eventbridge.enable_rule(Name=rule_name)
+                results.append(f"Rule {rule_name} was DISABLED, now ENABLED")
+            else:
+                results.append(f"Rule {rule_name} has unknown state: {state}")
+    finally:        
+        print(results)
+
+    return {
+        'statusCode': 200,
+        'headers': {
+            'Content-Type': 'application/json',
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'POST,GET,OPTIONS'
+        },
+        'body': {
+            'message': 'Rules toggled successfully',
+            'details': results
+        }
+    }
+
